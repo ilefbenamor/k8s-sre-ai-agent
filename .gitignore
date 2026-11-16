@@ -1,0 +1,11 @@
+# Environnement virtuel Python
+venv/
+__pycache__/
+*.pyc
+
+# Clés et secrets (JAMAIS sur Git !)
+.env
+*.env
+
+# Fichiers système
+.DS_Store
