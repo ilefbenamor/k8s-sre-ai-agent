@@ -9,3 +9,7 @@ __pycache__/
 
 # Fichiers système
 .DS_Store
+audit.log
+*.key
+*.pem
+secrets/
