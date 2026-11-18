@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fault-crashloop
+  namespace: default
+  labels:
+    fault: crashloop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fault-crashloop
+  template:
+    metadata:
+      labels:
+        app: fault-crashloop
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'Demarrage'; sleep 5; echo 'ERREUR: fichier de config /etc/app/config.yaml manquant'; exit 1"]
