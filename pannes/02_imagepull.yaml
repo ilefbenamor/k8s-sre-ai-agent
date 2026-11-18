@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fault-imagepull
+  namespace: default
+  labels:
+    fault: imagepull
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fault-imagepull
+  template:
+    metadata:
+      labels:
+        app: fault-imagepull
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:tag-inexistant

@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fault-pvc-data
+  namespace: default
+  labels:
+    fault: pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: classe-inexistante
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fault-pvc
+  namespace: default
+  labels:
+    fault: pvc
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fault-pvc
+  template:
+    metadata:
+      labels:
+        app: fault-pvc
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27
+          volumeMounts:
+            - name: data
+              mountPath: /usr/share/nginx/html
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: fault-pvc-data
