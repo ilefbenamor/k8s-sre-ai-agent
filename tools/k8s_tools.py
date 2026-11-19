@@ -61,8 +61,12 @@ def test_patch_dry_run(deployment_name: str, patch_json: str, namespace: str = "
         "--type=strategic", "-p", patch_json,
         "-n", namespace, "--dry-run=server"
     ]
-    result = run_cmd(cmd)
-    passed = "(server dry run)" in result
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    result = res.stdout if res.returncode == 0 else res.stderr
+    
+    # Valide si le code retour est 0 et que le mot "patched" apparaît sans erreur
+    passed = (res.returncode == 0) and ("patched" in result or "dry run" in result) and ("error" not in result.lower())
+    
     log_audit("DRY_RUN", f"Patch testé sur {deployment_name}: {patch_json}", "PASSED" if passed else "FAILED")
     return passed, result
 
