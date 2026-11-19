@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fault-readiness
+  namespace: default
+  labels:
+    fault: readiness
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fault-readiness
+  template:
+    metadata:
+      labels:
+        app: fault-readiness
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 3
