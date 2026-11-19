@@ -52,21 +52,32 @@ def get_pod_diagnostics(pod_name: str, namespace: str = "default") -> str:
     log_audit("DIAGNOSTIC", f"Collecte pour {pod_name}", "SUCCESS")
     return f"--- EVENTS ---\n{events}\n--- LOGS ---\n{logs}"
 
-def test_patch_dry_run(deployment_name: str, new_image: str, namespace: str = "default") -> tuple[bool, str]:
-    """GARDE-FOU: Teste le patch avec --dry-run=server."""
-    cmd = ["kubectl", "set", "image", f"deployment/{deployment_name}", f"nginx={new_image}", "-n", namespace, "--dry-run=server"]
+# tools/k8s_tools.py (extrait à remplacer à la fin du fichier)
+
+def test_patch_dry_run(deployment_name: str, patch_json: str, namespace: str = "default") -> tuple[bool, str]:
+    """GARDE-FOU: Teste un patch générique avec --dry-run=server."""
+    cmd = [
+        "kubectl", "patch", "deployment", deployment_name,
+        "--type=strategic", "-p", patch_json,
+        "-n", namespace, "--dry-run=server"
+    ]
     result = run_cmd(cmd)
-    passed = "image updated (server dry run)" in result
-    log_audit("DRY_RUN", f"{deployment_name} avec {new_image}", "PASSED" if passed else "FAILED")
+    passed = "(server dry run)" in result
+    log_audit("DRY_RUN", f"Patch testé sur {deployment_name}: {patch_json}", "PASSED" if passed else "FAILED")
     return passed, result
 
-def apply_fix_image(deployment_name: str, new_image: str, namespace: str = "default") -> str:
-    """GARDE-FOU: Bloque la suppression de namespace et applique le patch."""
-    if "namespace" in deployment_name.lower():
-        log_audit("SECURITY_BLOCK", "Tentative d'action sur namespace", "BLOCKED")
-        return "Action interdite par les garde-fous."
+def apply_universal_patch(deployment_name: str, patch_json: str, namespace: str = "default") -> str:
+    """GARDE-FOU: Applique le patch validé sur le déploiement."""
+    # Règle de sécurité stricte : interdiction de toucher aux namespaces ou PV
+    if "namespace" in deployment_name.lower() or "pv" in deployment_name.lower():
+        log_audit("SECURITY_BLOCK", "Action bloquée sur namespace/pv", "BLOCKED")
+        return "Action interdite par les garde-fous de sécurité."
 
-    cmd = ["kubectl", "set", "image", f"deployment/{deployment_name}", f"nginx={new_image}", "-n", namespace]
+    cmd = [
+        "kubectl", "patch", "deployment", deployment_name,
+        "--type=strategic", "-p", patch_json,
+        "-n", namespace
+    ]
     res = run_cmd(cmd)
-    log_audit("APPLY_FIX", f"Patch appliqué sur {deployment_name}", "APPLIED")
+    log_audit("APPLY_PATCH", f"Patch appliqué sur {deployment_name}: {patch_json}", "APPLIED")
     return res
