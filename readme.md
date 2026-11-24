@@ -40,99 +40,42 @@ In high-velocity production environments, on-call Site Reliability Engineers (SR
 
 The architecture enforces a strict trust boundary: the LLM reasoning loop never interacts with raw bash commands. It interacts exclusively with audited tools exposed through the MCP layer.
 
-Code
+```mermaid
+flowchart TB
+    OP["👤 Operator Terminal / HITL<br/><i>Approve strategic patch? (y/n)</i>"]
 
-┌────────────────────────────────────────────────────────┐
-                │               OPERATOR TERMINAL / HITL                 │
-                │        "Approve strategic patch on [fault]? (y/n)"     │
-                └───────────────────────────▲────────────────────────────┘
-                                            │ Approval (y/n)
+    subgraph AGENT["🤖 AI Agent Runtime"]
+        direction LR
+        LLM["Multi-LLM Cascade<br/>Groq → Gemini → OpenRouter"]
+        LOOP["SRE Agent Loop<br/>agent.py"]
+        AUDIT["Audit & Safety<br/>audit.log"]
+        LLM <--> LOOP <--> AUDIT
+    end
 
-┌───────────────────────────────────────────────┼──────────────────────────────────────────────┐
-│ AI AGENT RUNTIME │ │
-│ ▼ │
-│ ┌─────────────────────────┐ ┌──────────────────────┐ ┌────────────────────────┐ │
-│ │ Multi-LLM Cascade │◄─────►│ SRE Agent Loop │◄─────►│ Audit & Safety │ │
-│ │ (Groq / Gemini / Router)│ │ (agent.py) │ │ (audit.log) │ │
-│ └─────────────────────────┘ └──────────┬───────────┘ └────────────────────────┘ │
-└───────────────────────────────────────────────┼──────────────────────────────────────────────┘
-│ JSON-RPC (MCP)
-┌───────────────────────────────────────────────┼──────────────────────────────────────────────┐
-│ KUBERNETES GUARDIAN MCP SERVER │ │
-│ ▼ │
-│ ┌────────────────────────────────────────────────────────────────────────────────────────┐ │
-│ │ FastMCP Tool Suite (tools/k8s_tools.py) │ │
-│ │ • list_unhealthy_pods() • list_unhealthy_services() │ │
-│ │ • list_unhealthy_pvcs() • get_diagnostics(resource, name) │ │
-│ │ • test_patch_dry_run() • apply_universal_patch() │ │
-│ │ • recreate_pvc_with_storageclass() │ │
-│ └────────────────────────────────────────────┬───────────────────────────────────────────┘ │
-└───────────────────────────────────────────────┼──────────────────────────────────────────────┘
-│ Authenticated via restricted kubeconfig
-▼ (ServiceAccount: ai-agent)
-┌──────────────────────────────────────────────────────────────────────────────────────────────┐
-│ KUBERNETES CLUSTER (kind-ccdad) │
-│ │
-│ ┌──────────────────────────┐ ┌──────────────────────────┐ ┌───────────────────────────┐ │
-│ │ Workloads (Deployments) │ │ Networking (Services/EP) │ │ Observability (KSM) │ │
-│ └──────────────────────────┘ └──────────────────────────┘ └───────────────────────────┘ │
-└──────────────────────────────────────────────────────────────────────────────────────────────┘
-Code
+    subgraph MCP["🔌 Kubernetes Guardian MCP Server"]
+        TOOLS["FastMCP Tool Suite · tools/k8s_tools.py<br/>list_unhealthy_pods · list_unhealthy_services · list_unhealthy_pvcs<br/>get_diagnostics · test_patch_dry_run<br/>apply_universal_patch · recreate_pvc_with_storageclass"]
+    end
 
----
+    subgraph K8S["☸️ Kubernetes Cluster · kind-ccdad"]
+        direction LR
+        WL["Workloads<br/>Deployments"]
+        NET["Networking<br/>Services / Endpoints"]
+        OBS["Observability<br/>kube-state-metrics"]
+    end
 
-## 🔄 Multi-Provider Resilient LLM Cascade
+    OP <-->|"Approval y/n"| LOOP
+    LOOP -->|"JSON-RPC (MCP)"| TOOLS
+    TOOLS -->|"Restricted kubeconfig<br/>ServiceAccount: ai-agent"| K8S
 
-Applying core SRE principles (*"Design for Failure"*) directly to the AI runtime, the agent integrates an automated failover cascade. If a cloud provider encounters rate limiting (HTTP 429), timeouts, or internal outages, the agent switches seamlessly to the next tier without operational interruption:
-
-Code
-
-Incoming Fault Context & Diagnostics
-                               │
-                               ▼
-               ┌───────────────────────────────┐
-               │ Tier 1: Groq Cloud            │ ──(Success)──► JSON Patch Solution
-               │ Llama-3.3-70B (Ultra-Low Lat.)│
-               └───────────────┬───────────────┘
-                               │ (HTTP 404 / 429 Failover)
-                               ▼
-               ┌───────────────────────────────┐
-               │ Tier 2: Google Gemini         │ ──(Success)──► JSON Patch Solution
-               │ Gemini 1.5/2.5 Flash          │
-               └───────────────┬───────────────┘
-                               │ (Timeout / Outage Failover)
-                               ▼
-               ┌───────────────────────────────┐
-               │ Tier 3: OpenRouter Universal  │ ──(Success)──► JSON Patch Solution
-               │ Meta-Llama-3-Free Router      │
-               └───────────────────────────────┘
-
-Code
-
----
-
-## 🔐 Security & Least-Privilege RBAC Matrix
-
-In strict accordance with enterprise security benchmarks and project constraints, **the agent is never granted `cluster-admin`**. Operations execute through an isolated `ServiceAccount` (`ai-agent`) mapped to declarative roles:
-
-| Resource Scope | API Group | Resources | Verbs | Security Justification |
-| :--- | :---: | :--- | :--- | :--- |
-| **Namespace (`default`)** | `""` | `pods`, `pods/log`, `events`, `services`, `endpoints`, `persistentvolumeclaims` | `get`, `list`, `watch` | Read-only inspection of application state & logs |
-| **Namespace (`default`)** | `apps` | `deployments`, `replicasets` | `get`, `list`, `watch` | Inspection of controllers |
-| **Cluster Scope** | `storage.k8s.io` | `storageclasses` | `get`, `list` | Verify existing storage classes during PVC diagnostics |
-| **Cluster Scope** | `""` | `nodes` | `get`, `list` | Infrastructure health verification |
-| **Namespace (`default`)** | `apps` | `deployments` | `patch` | **Write**: Apply verified strategic merge patches |
-| **Namespace (`default`)** | `""` | `services` | `patch` | **Write**: Correct misconfigured service selectors |
-| **Namespace (`default`)** | `""` | `persistentvolumeclaims` | `create`, `delete` | **Controlled Role**: PVC recreation for immutable attributes |
-
-> 🛡️ **Hardened Verification**:
-> ```bash
-> kubectl auth can-i get pods --kubeconfig=kubeconfig-agent.yaml              # Returns: yes
-> kubectl auth can-i patch deployments --kubeconfig=kubeconfig-agent.yaml      # Returns: yes
-> kubectl auth can-i delete namespaces --kubeconfig=kubeconfig-agent.yaml      # Returns: no
-> ```
-
----
+    classDef human fill:#fff3cd,stroke:#d4a017,color:#000
+    classDef ai fill:#e8e0ff,stroke:#8a2be2,color:#000
+    classDef mcp fill:#d6eaff,stroke:#326ce5,color:#000
+    classDef k8s fill:#d4f5dd,stroke:#2e8b57,color:#000
+    class OP human
+    class LLM,LOOP,AUDIT ai
+    class TOOLS mcp
+    class WL,NET,OBS k8s
+```
 
 ## 🧪 Fault Injection Catalog (6/6)
 
@@ -297,15 +240,3 @@ Code
 
 ---
 
-### Pourquoi ce `README.md` est stratégiquement parfait :
-
-1. **Il valorise les compétences du Pr. Grassa :**
-   * Il met en avant les **codes d'erreur noyau Linux** (`Exit Code 137`, `SIGKILL`, cgroups v2).
-   * Il détaille la matrice **RBAC** (moindre privilège) [page 1, page 2].
-   * Il souligne les subtilités **réseau** (Endpoints de service, paquets rejetés).
-2. **Le tableau comparatif MTTR :**
-   * Présente les données chiffrées issues des tests de Meriem et de ton agent, avec **97,6 % de réduction du MTTR** [page 1, page 2].
-3. **Le bouton YouTube Live Demo :**
-   * Il contient l'encadré prêt à accueillir le lien de votre vidéo de soutenance ou démonstration [page 3].
-4. **La reproductibilité :**
-   * N'importe quel évaluateur peut cloner et reproduire l'environnement grâce aux commandes claires [page 3].
