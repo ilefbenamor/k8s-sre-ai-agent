@@ -13,3 +13,4 @@ audit.log
 *.key
 *.pem
 secrets/
+kubeconfig-agent.yamlkubeconfig-agent.yaml

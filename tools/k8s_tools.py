@@ -1,9 +1,11 @@
 # tools/k8s_tools.py
+import os
 import subprocess
 import json
 from datetime import datetime
 
 AUDIT_LOG_FILE = "audit.log"
+KUBECONFIG_FILE = "kubeconfig-agent.yaml"
 
 def log_audit(action: str, details: str, status: str):
     """Enregistre chaque action dans le journal d'audit."""
@@ -12,9 +14,15 @@ def log_audit(action: str, details: str, status: str):
     with open(AUDIT_LOG_FILE, "a") as f:
         f.write(entry)
 
+
+
 def run_cmd(command: list[str]) -> str:
-    """Exécute une commande système de façon sécurisée."""
-    res = subprocess.run(command, capture_output=True, text=True)
+    """Exécute une commande kubectl sous l'identité sécurisée de ai-agent."""
+    env = os.environ.copy()
+    if os.path.exists(KUBECONFIG_FILE):
+        env["KUBECONFIG"] = KUBECONFIG_FILE
+
+    res = subprocess.run(command, capture_output=True, text=True, env=env)
     return res.stdout if res.returncode == 0 else res.stderr
 
 def list_unhealthy_pods(namespace: str = "default") -> list[dict]:
