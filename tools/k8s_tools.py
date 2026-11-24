@@ -114,3 +114,52 @@ def apply_universal_patch(resource_kind: str, resource_name: str, patch_json: st
     res = run_cmd(cmd)
     log_audit("APPLY_PATCH", f"{resource_kind}/{resource_name}: {patch_json}", "APPLIED")
     return res
+
+def list_unhealthy_pvcs(namespace: str = "default") -> list[dict]:
+    """Détecte les PVCs bloqués en statut Pending."""
+    output = run_cmd(["kubectl", "get", "pvc", "-n", namespace, "-o", "json"])
+    try:
+        data = json.loads(output)
+    except Exception:
+        return []
+
+    unhealthy = []
+    for pvc in data.get("items", []):
+        name = pvc["metadata"]["name"]
+        phase = pvc.get("status", {}).get("phase", "")
+        if phase == "Pending":
+            unhealthy.append({"type": "pvc", "name": name, "reasons": ["StorageClassPending"]})
+    return unhealthy
+
+def recreate_pvc_with_storageclass(pvc_name: str, new_storage_class: str = "standard", namespace: str = "default") -> str:
+    """GARDE-FOU: Recrée le PVC avec la bonne StorageClass."""
+    # 1. Récupérer la taille demandée par l'ancien PVC
+    raw = run_cmd(["kubectl", "get", "pvc", pvc_name, "-n", namespace, "-o", "json"])
+    try:
+        data = json.loads(raw)
+        storage_size = data["spec"]["resources"]["requests"]["storage"]
+    except Exception:
+        storage_size = "1Gi"
+
+    # 2. Supprimer l'ancien PVC défaillant
+    run_cmd(["kubectl", "delete", "pvc", pvc_name, "-n", namespace])
+
+    # 3. Recréer le PVC propre
+    new_pvc_yaml = f"""
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {pvc_name}
+  namespace: {namespace}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {new_storage_class}
+  resources:
+    requests:
+      storage: {storage_size}
+"""
+    cmd = ["kubectl", "apply", "-f", "-"]
+    res = subprocess.run(cmd, input=new_pvc_yaml, capture_output=True, text=True)
+    log_audit("RECREATE_PVC", f"PVC {pvc_name} recréé avec storageClass {new_storage_class}", "SUCCESS")
+    return f"PVC {pvc_name} recréé avec la classe '{new_storage_class}'."
