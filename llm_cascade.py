@@ -33,12 +33,13 @@ class LLMCascade:
         self.providers = []
 
         # 1. Groq (Llama 3.3 70B - Rapide et stable)
+                # 1. Groq
         if os.getenv("GROQ_API_KEY"):
             self.providers.append({
-                "name": "Groq (Llama 3.3 70B)",
+                "name": "Groq (gpt-oss-120b)",
                 "type": "groq",
                 "client": AsyncGroq(api_key=os.getenv("GROQ_API_KEY")),
-                "model": "llama-3.3-70b-versatile"
+                "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
             })
 
         # 2. Google Gemini
@@ -58,7 +59,7 @@ class LLMCascade:
                     api_key=os.getenv("OPENROUTER_API_KEY"),
                     base_url="https://openrouter.ai/api/v1"
                 ),
-                "model": "meta-llama/llama-3.3-70b-instruct:free"
+                               "model": os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free")
             })
 
     async def call_provider(self, provider: dict, prompt: str, system: Optional[str]) -> str:
