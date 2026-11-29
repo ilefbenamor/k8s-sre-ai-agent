@@ -3,6 +3,8 @@ import os
 import subprocess
 import json
 from datetime import datetime
+import boto3
+from dotenv import load_dotenv
 
 AUDIT_LOG_FILE = "audit.log"
 KUBECONFIG_FILE = "kubeconfig-agent.yaml"
@@ -195,3 +197,40 @@ def delete_blocking_network_policy(policy_name: str, namespace: str = "default")
     res = run_cmd(cmd)
     log_audit("DELETE_NETPOL", f"Suppression de la NetworkPolicy {policy_name}", "APPLIED")
     return res
+
+def sync_audit_to_s3() -> str:
+    """Archivage SRE immuable : Synchronise le journal audit.log vers Amazon S3."""
+    load_dotenv()
+    bucket_name = str(os.getenv("AWS_S3_BUCKET", "")).strip()
+    access_key = str(os.getenv("AWS_ACCESS_KEY_ID", "")).strip()
+    secret_key = str(os.getenv("AWS_SECRET_ACCESS_KEY", "")).strip()
+    session_token = str(os.getenv("AWS_SESSION_TOKEN", "")).strip()
+    region = str(os.getenv("AWS_DEFAULT_REGION", "us-east-1")).strip()
+
+    if not bucket_name or not access_key:
+        return "⚠️ AWS S3 non configuré : archivage local conservé."
+
+    try:
+        s3 = boto3.client(
+            "s3",
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            aws_session_token=session_token,
+            region_name=region
+        )
+        
+        # Vérifier que le fichier audit.log existe localement avant de l'envoyer
+        if not os.path.exists("audit.log"):
+            with open("audit.log", "w") as f:
+                f.write("[INIT] Audit log initialized.\n")
+
+        s3.upload_file("audit.log", bucket_name, "audit-latest.log")
+        log_audit("S3_ARCHIVE", f"Journal d'audit sauvegardé sur s3://{bucket_name}/audit-latest.log", "SUCCESS")
+        return f"☁️ Journal d'audit archivé sur AWS S3 (s3://{bucket_name}/audit-latest.log)"
+    except Exception as e:
+        # Affiche l'erreur complète dans le terminal pour voir le détail
+        import traceback
+        traceback.print_exc()
+        error_msg = str(e)
+        log_audit("S3_ARCHIVE_WARN", f"Échec archivage S3: {error_msg}", "WARNING")
+        return f"⚠️ Archivage S3 ignoré : {error_msg}"
