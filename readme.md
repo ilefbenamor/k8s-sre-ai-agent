@@ -7,7 +7,7 @@
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-v1.30-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
 [![Protocol](https://img.shields.io/badge/Protocol-Model_Context_Protocol_(MCP)-8A2BE2)](https://modelcontextprotocol.io/)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License](https://img.shields.io/badge/Security-Least--Privilege_RBAC-success)](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+[![Security](https://img.shields.io/badge/Security-Least--Privilege_RBAC-success)](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 [![LLM Cascade](https://img.shields.io/badge/AI_Engine-Multi--Provider_Fallback-orange)](#-multi-provider-resilient-llm-cascade)
 [![Benchmark](https://img.shields.io/badge/MTTR_Reduction--97.6%25-brightgreen)](#-evaluation-campaign--mttr-benchmarking)
 
@@ -28,7 +28,7 @@ In high-velocity production environments, on-call Site Reliability Engineers (SR
 ## 🌟 Key Features
 
 - **Protocol-Driven Extensibility (MCP)**: Decoupled architecture using Anthropic's Model Context Protocol to expose safe, audited Kubernetes diagnostic and remediation tools.
-- **Fail-Safe LLM Cascade (High Availability SRE)**: Dynamic fallback engine (`Groq / Llama 3.3` $\to$ `Google Gemini` $\to$ `OpenRouter`). Prevents agent downtime caused by upstream provider outages or rate limits.
+- **Fail-Safe LLM Cascade (High Availability SRE)**: Dynamic fallback engine (`Groq / Llama 3.3` → `Google Gemini` → `OpenRouter`). Prevents agent downtime caused by upstream provider outages or rate limits.
 - **Strict Least-Privilege RBAC**: Explicitly bound dedicated `ServiceAccount` (`ai-agent`). Operates without `cluster-admin` privileges; destructive namespace and PersistentVolume operations are programmatically and natively forbidden.
 - **Zero-Risk Remediation (Server Dry-Run Guardrails)**: Every proposed JSON/YAML strategic patch must pass `kubectl --dry-run=server` validation before human review.
 - **Human-in-the-Loop (HITL) Governance**: Critical actions require explicit human operator authorization before mutation.
@@ -77,6 +77,59 @@ flowchart TB
     class WL,NET,OBS k8s
 ```
 
+---
+
+## 🔄 Multi-Provider Resilient LLM Cascade
+
+Applying core SRE principles (*"Design for Failure"*) directly to the AI runtime, the agent integrates an automated failover cascade. If a cloud provider encounters rate limiting (HTTP 429), timeouts, or internal outages, the agent switches seamlessly to the next tier without operational interruption:
+
+```mermaid
+flowchart TB
+    IN(["Incoming Fault Context & Diagnostics"])
+    T1["<b>Tier 1 · Groq Cloud</b><br/>Llama-3.3-70B · ultra-low latency"]
+    T2["<b>Tier 2 · Google Gemini</b><br/>Gemini 1.5 / 2.5 Flash"]
+    T3["<b>Tier 3 · OpenRouter</b><br/>Meta-Llama-3 free router"]
+    OUT(["✅ JSON Patch Solution"])
+
+    IN --> T1
+    T1 -->|"Success"| OUT
+    T1 -.->|"HTTP 404 / 429"| T2
+    T2 -->|"Success"| OUT
+    T2 -.->|"Timeout / Outage"| T3
+    T3 -->|"Success"| OUT
+
+    classDef tier fill:#e8e0ff,stroke:#8a2be2,color:#000
+    classDef ok fill:#d4f5dd,stroke:#2e8b57,color:#000
+    class T1,T2,T3 tier
+    class OUT ok
+```
+
+---
+
+## 🔐 Security & Least-Privilege RBAC Matrix
+
+In strict accordance with enterprise security benchmarks and project constraints, **the agent is never granted `cluster-admin`**. Operations execute through an isolated `ServiceAccount` (`ai-agent`) mapped to declarative roles:
+
+| Resource Scope | API Group | Resources | Verbs | Security Justification |
+| :--- | :---: | :--- | :--- | :--- |
+| **Namespace (`default`)** | `""` | `pods`, `pods/log`, `events`, `services`, `endpoints`, `persistentvolumeclaims` | `get`, `list`, `watch` | Read-only inspection of application state & logs |
+| **Namespace (`default`)** | `apps` | `deployments`, `replicasets` | `get`, `list`, `watch` | Inspection of controllers |
+| **Cluster Scope** | `storage.k8s.io` | `storageclasses` | `get`, `list` | Verify existing storage classes during PVC diagnostics |
+| **Cluster Scope** | `""` | `nodes` | `get`, `list` | Infrastructure health verification |
+| **Namespace (`default`)** | `apps` | `deployments` | `patch` | **Write**: Apply verified strategic merge patches |
+| **Namespace (`default`)** | `""` | `services` | `patch` | **Write**: Correct misconfigured service selectors |
+| **Namespace (`default`)** | `""` | `persistentvolumeclaims` | `create`, `delete` | **Controlled Role**: PVC recreation for immutable attributes |
+
+> 🛡️ **Hardened Verification**
+>
+> ```bash
+> kubectl auth can-i get pods --kubeconfig=kubeconfig-agent.yaml              # Returns: yes
+> kubectl auth can-i patch deployments --kubeconfig=kubeconfig-agent.yaml     # Returns: yes
+> kubectl auth can-i delete namespaces --kubeconfig=kubeconfig-agent.yaml     # Returns: no
+> ```
+
+---
+
 ## 🧪 Fault Injection Catalog (6/6)
 
 The project includes an automated chaos catalog simulating 6 standard production failure modes:
@@ -96,39 +149,28 @@ The project includes an automated chaos catalog simulating 6 standard production
 
 To objectively validate the agent's impact, each failure scenario was timed during manual on-call resolution by a human SRE engineer (baseline) and compared against the automated AI agent across multiple runs.
 
-MTTR Comparison (Human vs AI Agent in Seconds)
-═════════════════════════════════════════════════════════════════════════
-CrashLoopBackOff ███████████████████████████████████████████ 1436s (Human)
-█ 16s (AI)
-─────────────────────────────────────────────────────────────────────────
-ImagePullBackOff ████████████████████ 664s (Human)
-█ 18s (AI)
-─────────────────────────────────────────────────────────────────────────
-OOMKilled ███████████████ 499s (Human)
-█ 15s (AI)
-─────────────────────────────────────────────────────────────────────────
-Readiness Probe ████████████████ 506s (Human)
-█ 15s (AI)
-─────────────────────────────────────────────────────────────────────────
-Service Selector ██████████████ 454s (Human)
-█ 18s (AI)
-─────────────────────────────────────────────────────────────────────────
-PVC Pending ███████████████ 474s (Human)
-█ 15s (AI)
-═════════════════════════════════════════════════════════════════════════
-Code
+```mermaid
+xychart-beta
+    title "MTTR Comparison: Human vs AI Agent (seconds)"
+    x-axis ["CrashLoop", "ImagePull", "OOMKilled", "Readiness", "Svc Selector", "PVC Pending"]
+    y-axis "Seconds" 0 --> 1500
+    bar [1436, 664, 499, 506, 454, 474]
+    line [16, 18, 15, 15, 18, 15]
+```
+
+> 🟦 Bars = Human SRE (baseline) · 📈 Line = AI Agent
 
 ### Detailed Metric Ledger
 
 | Scenario | Diagnostic Source | Human MTTR | AI MTTR (Avg) | Success Rate | MTTR Delta |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **01. CrashLoopBackOff** | Container Stderr / Logs | 23m 56s | **16s** | 100% | **- 98.9%** |
-| **02. ImagePullBackOff** | Kubelet Events | 11m 04s | **18s** | 100% | **- 97.3%** |
-| **03. OOMKilled** | Describe (Exit Code 137) | 8m 19s | **15s** | 100% | **- 97.0%** |
-| **04. Readiness Error** | Probe Events & Conditions | 8m 26s | **15s** | 100% | **- 97.0%** |
-| **05. Service Selector** | Endpoints vs Pod Labels | 7m 34s | **18s** | 100% | **- 96.0%** |
-| **06. PVC Pending** | PVC Events / StorageClasses | 7m 54s | **15s** | 100% | **- 96.8%** |
-| **Cumulative Total** | — | **67m 13s** | **~ 1m 37s** | **100%** | **- 97.6%** |
+| **01. CrashLoopBackOff** | Container Stderr / Logs | 23m 56s | **16s** | 100% | **-98.9%** |
+| **02. ImagePullBackOff** | Kubelet Events | 11m 04s | **18s** | 100% | **-97.3%** |
+| **03. OOMKilled** | Describe (Exit Code 137) | 8m 19s | **15s** | 100% | **-97.0%** |
+| **04. Readiness Error** | Probe Events & Conditions | 8m 26s | **15s** | 100% | **-97.0%** |
+| **05. Service Selector** | Endpoints vs Pod Labels | 7m 34s | **18s** | 100% | **-96.0%** |
+| **06. PVC Pending** | PVC Events / StorageClasses | 7m 54s | **15s** | 100% | **-96.8%** |
+| **Cumulative Total** | — | **67m 13s** | **~1m 37s** | **100%** | **-97.6%** |
 
 ---
 
@@ -149,94 +191,102 @@ Watch the full automated demonstration showing the split-screen workflow: termin
 ## ⚡ Quickstart & Reproduction Guide
 
 ### Prerequisites
+
 - Linux OS (Ubuntu 22.04 / 24.04 LTS recommended)
 - Docker Engine (`docker --version`)
 - `kind` CLI (`kind --version`)
 - `kubectl` CLI
-- Python 3.10+ with `venv`
+- Python 3.11+ with `venv`
 
 ### 1. Clone & Set Up Environment
+
 ```bash
-git clone https://github.com/YOUR_USERNAME/k8s-sre-ai-agent.git
+git clone https://github.com/ilefbenamor/k8s-sre-ai-agent.git
 cd k8s-sre-ai-agent
 
 # Set up virtual environment
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
+```
 
-2. Configure Credentials (.env)
+### 2. Configure Credentials (`.env`)
 
-Create a local .env file (protected by .gitignore):
-Bash
+Create a local `.env` file (protected by `.gitignore`):
 
+```bash
 cat << 'EOF' > .env
 GROQ_API_KEY=gsk_your_groq_key_here
 GOOGLE_API_KEY=your_gemini_key_here
 OPENROUTER_API_KEY=sk-or-v1-your_openrouter_key_here
 EOF
+```
 
-3. Automated Cluster & Security Initialization (One Command)
+### 3. Automated Cluster & Security Initialization (One Command)
 
 Using the provided Makefile:
-Bash
 
+```bash
 # Provision kind cluster, apply RBAC, generate restricted kubeconfig, deploy kube-state-metrics
 make cluster-up
+```
 
-4. Run an Incident Experiment
+### 4. Run an Incident Experiment
 
-In Terminal 1 (Observation via k9s):
-Bash
+In **Terminal 1** (observation via k9s):
 
+```bash
 k9s
+```
 
-In Terminal 2 (Inject Fault & Run Agent):
-Bash
+In **Terminal 2** (inject fault & run agent):
 
+```bash
 # Inject Fault 01 (CrashLoopBackOff)
 make inject-01
 
 # Launch the SRE Agent
 python3 agent.py
+```
 
-Type o (or y) to authorize the patch when prompted, and observe the immediate recovery in k9s!
-📂 Repository Layout
-Text
-
-k8s-sre-ai-agent/
-├── manifests/
-│   └── rbac.yaml               # Declarative ServiceAccount, Roles, and RoleBindings
-├── pannes/                     # Automated Chaos Injection Catalog
-│   ├── 01_crashloop.yaml       # CrashLoopBackOff simulation
-│   ├── 02_imagepull.yaml       # ImagePullBackOff simulation
-│   ├── 03_oomkilled.yaml       # Memory starvation stress test
-│   ├── 04_readiness.yaml       # Misconfigured readinessProbe port
-│   ├── 05_service_selector.yaml# Silent service endpoint mismatch
-│   └── 06_pvc_pending.yaml     # Immutable storageClass hang
-├── tools/                      # Safe MCP-compatible tooling layer
-│   ├── __init__.py
-│   └── k8s_tools.py            # Restricted kubectl executor, diagnostics & dry-run
-├── agent.py                    # Main autonomous SRE agent loop & HITL prompt
-├── llm_cascade.py              # Resilient multi-provider LLM failover cascade
-├── mcp_server.py               # FastMCP Server endpoint
-├── Makefile                    # One-click DevOps automation workflow
-├── audit.log                   # Comprehensive JSON/timestamped action ledger (git-ignored)
-├── requirements.txt            # Python dependencies
-├── .gitignore                  # Strict secret and credential exclusion rules
-└── README.md                   # Project documentation
-
-👥 Contributors & Academic Supervision
-
-Project developed as part of the Mastère CCDAD (Cloud, Conteneurs, DevOps & SRE) at ISET Sousse (Academic Year 2026-2027).
-
-    Ilef Ben Amor — AI Agent Architecture, FastMCP Tooling, LLM Fallback Cascade, Self-Healing Engine.
-
-    Meriem — Chaos Engineering, Kubernetes Fault Catalog, RBAC Design, Manual MTTR Benchmarking.
-
-Academic Supervisor: Pr. Noureddine GRASSA
-Certified Kubernetes Administrator (CKA) · Cisco CCNA Instructor · Associate Professor in Systems & Cloud Computing.
-Code
+Type `o` (or `y`) to authorize the patch when prompted, and observe the immediate recovery in k9s!
 
 ---
 
+## 📂 Repository Layout
+
+```text
+k8s-sre-ai-agent/
+├── manifests/
+│   └── rbac.yaml                # Declarative ServiceAccount, Roles, and RoleBindings
+├── pannes/                      # Automated Chaos Injection Catalog
+│   ├── 01_crashloop.yaml        # CrashLoopBackOff simulation
+│   ├── 02_imagepull.yaml        # ImagePullBackOff simulation
+│   ├── 03_oomkilled.yaml        # Memory starvation stress test
+│   ├── 04_readiness.yaml        # Misconfigured readinessProbe port
+│   ├── 05_service_selector.yaml # Silent service endpoint mismatch
+│   └── 06_pvc_pending.yaml      # Immutable storageClass hang
+├── tools/                       # Safe MCP-compatible tooling layer
+│   ├── __init__.py
+│   └── k8s_tools.py             # Restricted kubectl executor, diagnostics & dry-run
+├── agent.py                     # Main autonomous SRE agent loop & HITL prompt
+├── llm_cascade.py               # Resilient multi-provider LLM failover cascade
+├── mcp_server.py                # FastMCP Server endpoint
+├── Makefile                     # One-click DevOps automation workflow
+├── audit.log                    # Timestamped action ledger (git-ignored)
+├── requirements.txt             # Python dependencies
+├── .gitignore                   # Strict secret and credential exclusion rules
+└── README.md                    # Project documentation
+```
+
+---
+
+## 👥 Contributors & Academic Supervision
+
+Project developed as part of the Mastère CCDAD (Cloud, Conteneurs, DevOps & SRE) at ISET Sousse (Academic Year 2026-2027).
+
+- **Ilef Ben Amor**: AI Agent Architecture, FastMCP Tooling, LLM Fallback Cascade, Self-Healing Engine.
+- **Meriem**: Chaos Engineering, Kubernetes Fault Catalog, RBAC Design, Manual MTTR Benchmarking.
+
+**Academic Supervisor:** Pr. Noureddine GRASSA
+Certified Kubernetes Administrator (CKA) · Cisco CCNA Instructor · Associate Professor in Systems & Cloud Computing.
