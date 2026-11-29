@@ -163,3 +163,35 @@ spec:
     res = subprocess.run(cmd, input=new_pvc_yaml, capture_output=True, text=True)
     log_audit("RECREATE_PVC", f"PVC {pvc_name} recréé avec storageClass {new_storage_class}", "SUCCESS")
     return f"PVC {pvc_name} recréé avec la classe '{new_storage_class}'."
+
+def list_blocking_network_policies(namespace: str = "default") -> list[dict]:
+    """Détecte les NetworkPolicies qui bloquent tout le trafic entrant (Default Deny)."""
+    output = run_cmd(["kubectl", "get", "networkpolicy", "-n", namespace, "-o", "json"])
+    try:
+        data = json.loads(output)
+    except Exception:
+        return []
+
+    unhealthy = []
+    for np in data.get("items", []):
+        name = np["metadata"]["name"]
+        spec = np.get("spec", {})
+        policy_types = spec.get("policyTypes", [])
+        ingress_rules = spec.get("ingress", [])
+
+        # Si la politique filtre Ingress mais n'a AUCUNE règle d'autorisation, elle bloque tout !
+        if "Ingress" in policy_types and not ingress_rules:
+            unhealthy.append({
+                "type": "networkpolicy",
+                "name": name,
+                "reasons": ["DefaultDenyAllIngress"],
+                "selector": spec.get("podSelector", {}).get("matchLabels", {})
+            })
+    return unhealthy
+
+def delete_blocking_network_policy(policy_name: str, namespace: str = "default") -> str:
+    """GARDE-FOU: Supprime une NetworkPolicy bloquante."""
+    cmd = ["kubectl", "delete", "networkpolicy", policy_name, "-n", namespace]
+    res = run_cmd(cmd)
+    log_audit("DELETE_NETPOL", f"Suppression de la NetworkPolicy {policy_name}", "APPLIED")
+    return res

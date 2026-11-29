@@ -7,6 +7,8 @@ from tools.k8s_tools import (
     list_unhealthy_pods,
     list_unhealthy_services,
     list_unhealthy_pvcs,
+    list_blocking_network_policies,        # <-- AJOUT PANNE 7
+    delete_blocking_network_policy,        # <-- AJOUT PANNE 7
     get_diagnostics,
     test_patch_dry_run,
     apply_universal_patch,
@@ -18,12 +20,13 @@ from llm_cascade import LLMCascade
 
 SYSTEM_PROMPT = """
 Tu es un ingénieur SRE Kubernetes Senior. Tu analyses un incident d'infrastructure.
-- Si c'est un Pod ou Service : donne le patch JSON.
+- Si c'est un Pod ou Service : donne le patch JSON strategic à appliquer.
 - Si c'est un PVC bloqué par une StorageClass inexistante : indique la StorageClass valide (standard).
+- Si c'est une NetworkPolicy qui bloque tout le trafic entrant (Default Deny sans ingress) : indique d'annuler ou supprimer la règle bloquante.
 Réponds UNIQUEMENT sous forme d'un JSON strict :
 {
   "cause": "Explication courte de la cause racine",
-  "resource_kind": "deployment, service ou pvc",
+  "resource_kind": "deployment, service, pvc ou networkpolicy",
   "target_resource": "nom_de_la_ressource",
   "patch_json": "Le patch JSON (si deployment/service)",
   "storage_class": "standard (si pvc)"
@@ -31,10 +34,12 @@ Réponds UNIQUEMENT sous forme d'un JSON strict :
 """
 
 async def run_sre_agent():
-    print("\n🔍 [1/5] Surveillance du cluster (Pods, Services, PVCs)...")
+    print("\n🔍 [1/5] Surveillance du cluster (NetworkPolicies, PVCs, Pods, Services)...")
     
-    # 1. Scanner les PVCs, puis les Pods, puis les Services
-    incidents = list_unhealthy_pvcs()
+    # 1. Scanner dans l'ordre : Pare-feu réseau -> Stockage PVC -> Pods -> Services
+    incidents = list_blocking_network_policies()
+    if not incidents:
+        incidents = list_unhealthy_pvcs()
     if not incidents:
         incidents = list_unhealthy_pods()
     if not incidents:
@@ -50,7 +55,9 @@ async def run_sre_agent():
     print(f"🚨 Incident détecté sur {r_type.upper()} : {r_name} (Symptômes: {cible['reasons']})")
 
     print("\n📋 [2/5] Collecte des indices techniques...")
-    if r_type == "pvc":
+    if r_type == "networkpolicy":
+        diagnostics = run_cmd(["kubectl", "describe", "networkpolicy", r_name])
+    elif r_type == "pvc":
         diagnostics = run_cmd(["kubectl", "describe", "pvc", r_name])
         sc_list = run_cmd(["kubectl", "get", "storageclass"])
         diagnostics += f"\n--- STORAGECLASSES DISPONIBLES ---\n{sc_list}"
@@ -67,7 +74,23 @@ async def run_sre_agent():
     res_kind = plan.get("resource_kind", r_type).lower()
     res_target = plan.get("target_resource", r_name)
 
-    # --- CAS SPÉCIAL PVC ---
+    # ─── CAS 1 : GESTION DES NETWORKPOLICIES (PANNE 07) ───
+    if res_kind == "networkpolicy":
+        print(f"👉 Action recommandée : Supprimer le pare-feu bloquant '{res_target}' pour réouvrir les flux.")
+        print("\n👤 [4/5] VALIDATION HUMAINE REQUISE (Sécurité Réseau) :")
+        choix = input(f"Autoriser la suppression de la NetworkPolicy '{res_target}' ? (o/n) : ")
+        if choix.lower() == 'o':
+            print("⚙️ Rétablissement des flux réseau en cours...")
+            print(delete_blocking_network_policy(res_target))
+            print("⏳ Flux rétabli ! Vérification de l'état du cluster...")
+            time.sleep(5)
+            os.system("kubectl get networkpolicy,pods,svc")
+        else:
+            print("🛑 Annulé par l'opérateur.")
+            log_audit("HUMAN_REJECT", f"Annulé pour {res_target}", "REJECTED")
+        return
+
+    # ─── CAS 2 : GESTION DES PVCS (PANNE 06) ───
     if res_kind == "pvc":
         target_sc = plan.get("storage_class", "standard")
         print(f"👉 Action recommandée : Recréer le PVC avec la StorageClass valide '{target_sc}'")
@@ -82,9 +105,10 @@ async def run_sre_agent():
             os.system("kubectl get pvc,pods")
         else:
             print("🛑 Annulé par l'opérateur.")
+            log_audit("HUMAN_REJECT", f"Annulé pour {res_target}", "REJECTED")
         return
 
-    # --- CAS DEPLOYMENT / SERVICE (PATCH) ---
+    # ─── CAS 3 : GESTION DEPLOYMENTS & SERVICES (PANNES 01 À 05) ───
     patch_to_apply = plan.get("patch_json")
     if isinstance(patch_to_apply, dict):
         patch_to_apply = json.dumps(patch_to_apply)
@@ -109,7 +133,7 @@ async def run_sre_agent():
         print(apply_universal_patch(res_kind, res_target, patch_to_apply))
         print("⏳ Attente du rétablissement (10 secondes)...")
         time.sleep(10)
-        os.system("kubectl get pods")
+        os.system("kubectl get pods,endpoints")
     else:
         print("🛑 Refusé par l'opérateur.")
         log_audit("HUMAN_REJECT", f"Annulé pour {res_target}", "REJECTED")
