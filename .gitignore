@@ -14,3 +14,4 @@ audit.log
 *.pem
 secrets/
 kubeconfig-agent.yamlkubeconfig-agent.yaml
+kubeconfig-agent.yaml
